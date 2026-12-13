@@ -68,6 +68,8 @@ var MESSAGES = {
   no_admin: "Aucun compte administrateur n'existe encore.",
   admin_exists: "Un compte administrateur existe déjà. Connecte-toi avec son mot de passe.",
   weak_password: "Le mot de passe doit faire entre 8 et 72 caractères.",
+  bad_name: "Le prénom doit faire entre 1 et 30 caractères.",
+  duplicate_names: "Ce prénom est déjà dans la liste. Ajoute une initiale pour différencier deux personnes.",
   bad_names: "Il faut au moins 3 prénoms, de 30 caractères au plus.",
   too_many: "La liste est limitée à 40 personnes.",
   already_drawn: "Le tirage est déjà lancé. Annule-le pour modifier la liste.",
@@ -605,7 +607,7 @@ function passwordScreen(creating){
 }
 
 function adminScreen(token){
-  var state = null, busy = false, alive = true, asking = null, danger = null, confirming = false;
+  var state = null, busy = false, alive = true, asking = null, danger = null, confirming = false, editing = null, editValue = null;
   var body = el("div", { class: "stack" });
   var error = el("p", { class: "error", role: "alert" });
   var input = el("input", { type: "text", id: "prenom", placeholder: "Un prénom", autocomplete: "off", autocapitalize: "words", maxlength: "30", enterkeyhint: "done" });
@@ -620,7 +622,7 @@ function adminScreen(token){
     return rpc(fn, args).then(function(res){
       busy = false; if (!alive) return;
       var wasDrawn = state && state.drawn;
-      state = pick ? pick(res) : res; asking = null; danger = null; confirming = false; render();
+      state = pick ? pick(res) : res; asking = null; danger = null; confirming = false; editing = null; editValue = null; render();
       if (state && wasDrawn !== state.drawn) window.scrollTo(0, 0);
       return res;
     }, function(err){
@@ -651,11 +653,37 @@ function adminScreen(token){
     });
   }
 
+  /* corriger un prénom : seul le nom affiché change, jamais le tirage */
+  function editBlock(p){
+    var inp = el("input", { type: "text", id: "renommer", maxlength: "30", autocapitalize: "words", autocomplete: "off" });
+    inp.value = editValue == null ? p.name : editValue;
+    inp.addEventListener("input", function(){ editValue = inp.value; });
+    function cancel(){ editing = null; editValue = null; error.textContent = ""; render(); }
+    function save(e){
+      e.preventDefault();
+      var v = inp.value.trim().replace(/\s+/g, " ");
+      if (!v || v === p.name) return cancel();
+      call("santa_admin_rename", { p_person: p.id, p_name: v });
+    }
+    setTimeout(function(){ if (document.activeElement !== inp){ inp.focus(); } }, 0);
+    return el("form", { class: "ask", on: { submit: save } }, [
+      el("label", { class: "lbl", for: "renommer", text: "Nouveau prénom pour " + p.name }),
+      inp,
+      el("p", { class: "hint", text: "Seul le prénom affiché change. Le tirage et les enveloppes déjà ouvertes ne bougent pas." }),
+      el("div", { class: "row" }, [
+        el("button", { class: "btn btn-primary", type: "submit", disabled: busy, text: "Enregistrer" }),
+        el("button", { class: "btn btn-ghost", type: "button", text: "Annuler", on: { click: cancel } })
+      ])
+    ]);
+  }
+  function startEdit(p){ editing = p.id; editValue = null; asking = null; error.textContent = ""; render(); }
+
   function renderDraft(){
     var people = state.people, n = people.length;
     var list = n ? el("ul", { class: "tags", id: "liste" }, people.map(function(p){
       return el("li", { class: "tag" }, [
         el("span", { text: p.name }),
+        el("button", { class: "x", type: "button", "aria-label": "Renommer " + p.name, text: "✎", on: { click: function(){ startEdit(p); } } }),
         el("button", { class: "x", type: "button", "aria-label": "Retirer " + p.name, text: "×", disabled: busy, on: { click: function(){ call("santa_admin_remove", { p_person: p.id }); } } })
       ]);
     })) : el("p", { class: "empty", text: "La liste est vide. Ajoute le premier prénom, puis les autres, un par un." });
@@ -680,6 +708,7 @@ function adminScreen(token){
           input, el("button", { class: "btn btn-ghost", type: "submit", text: "Ajouter", disabled: busy })
         ]),
         error, list,
+        editing && people.filter(function(p){ return p.id === editing; })[0] ? editBlock(people.filter(function(p){ return p.id === editing; })[0]) : null,
         el("p", { class: "hint", text: n < 3 ? "Il faut au moins 3 personnes." + (n ? " Encore " + (3 - n) + "." : "") : n + " personnes dans la liste." }),
         launch
       ])
@@ -704,9 +733,13 @@ function adminScreen(token){
           el("span", { class: "dot", "aria-hidden": "true" }),
           el("span", { class: "who-name", text: p.name }),
           el("span", { class: "when", text: opened ? "Ouverte le " + dateFmt.format(new Date(p.opened_at)) : "Pas encore ouverte" }),
-          opened && asking !== p.id ? el("button", { class: "mini", type: "button", text: "Débloquer", on: { click: function(){ asking = p.id; render(); } } }) : null
+          el("span", { class: "row-actions" }, [
+            editing !== p.id ? el("button", { class: "mini", type: "button", text: "Renommer", on: { click: function(){ startEdit(p); } } }) : null,
+            opened && asking !== p.id ? el("button", { class: "mini", type: "button", text: "Débloquer", on: { click: function(){ editing = null; asking = p.id; render(); } } }) : null
+          ])
         ])
       ]);
+      if (editing === p.id) li.appendChild(editBlock(p));
       if (asking === p.id){
         li.appendChild(el("div", { class: "ask" }, [
           el("p", { class: "hint", text: "À faire si " + p.name + " a changé de téléphone, ou si quelqu'un a ouvert l'enveloppe à sa place. " + p.name + " pourra alors l'ouvrir depuis son appareil. Le tirage ne change pas." }),
@@ -775,7 +808,7 @@ function adminScreen(token){
     body
   ]);
   body.appendChild(head("Accès administrateur", "Un instant", "…", ""));
-  var timer = setInterval(function(){ if (state && state.drawn && !busy && !asking && !danger && !document.hidden) refresh(); }, 15000);
+  var timer = setInterval(function(){ if (state && state.drawn && !busy && !asking && !danger && !editing && !document.hidden) refresh(); }, 15000);
   stopScreen = function(){ alive = false; clearInterval(timer); };
   refresh();
 }
@@ -785,7 +818,11 @@ function route(){
   if (!CFG.url || !CFG.key){
     return show([head("Secret Santa de la famille", "Le site est ", "en préparation", "Il sera prêt dans un instant. Reviens un peu plus tard.")]);
   }
-  if (location.hash === "#connexion") return loginScreen();
+  if (location.hash === "#connexion"){
+    var open = document.querySelector(".intro");
+    if (open){ open.remove(); document.body.classList.remove("staged"); }
+    return loginScreen();
+  }
   var seen = false; try { seen = sessionStorage.getItem("santa.intro") === "1"; } catch(e){}
   if (!seen && !document.querySelector(".intro")) intro();
   homeScreen();

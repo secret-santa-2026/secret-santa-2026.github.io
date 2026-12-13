@@ -218,6 +218,9 @@ button{font:600 16px var(--body);cursor:pointer;border:0;color:inherit;backgroun
 .ask{display:flex;flex-direction:column;gap:12px;background:var(--pine);border-radius:12px;padding:14px}
 .ask .row,.confirm .row{flex-wrap:wrap}
 .ask .btn{flex:1 1 180px}
+.ask input[type=text]{flex:none;width:100%}
+.row-actions{display:flex;gap:6px;flex-basis:100%;justify-content:flex-end}
+.row-actions:empty{display:none}
 .links{display:flex;flex-wrap:wrap;gap:4px 24px}
 .notice{border:1px solid var(--gold);border-radius:12px;padding:14px 16px;font-size:15px;background:rgba(217,180,106,.08)}
 .pick .tag{flex-direction:column;align-items:flex-start;justify-content:center;gap:0}
@@ -329,7 +332,7 @@ footer{font-size:13px;color:#7f9388}
 <canvas id="snow" aria-hidden="true"></canvas>
 <main id="app"></main>
 
-<script src="config.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="config.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

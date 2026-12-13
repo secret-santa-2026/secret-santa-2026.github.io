@@ -273,6 +273,20 @@ begin
   return santa_state_json();
 end $$;
 
+-- Corrige le prénom affiché. Ne touche ni au tirage ni aux enveloppes déjà ouvertes.
+create or replace function public.santa_admin_rename(p_token text, p_person uuid, p_name text) returns json
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare n text := btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g'));
+begin
+  perform santa_auth(p_token);
+  if char_length(n) < 1 or char_length(n) > 30 then raise exception 'bad_name'; end if;
+  if exists (select 1 from santa_members where name_key = santa_key(n) and id <> p_person) then
+    raise exception 'duplicate_names';
+  end if;
+  update santa_members set name = n, name_key = santa_key(n) where id = p_person;
+  return santa_state_json();
+end $$;
+
 -- ---------- droits ----------
 
 revoke execute on function
@@ -290,5 +304,8 @@ grant execute on function
   public.santa_admin_state(text), public.santa_admin_add(text, text[]), public.santa_admin_remove(text, uuid),
   public.santa_admin_draw(text), public.santa_admin_unlock(text, uuid), public.santa_admin_reset(text)
 to anon, authenticated;
+
+revoke execute on function public.santa_admin_rename(text, uuid, text) from public, anon, authenticated;
+grant execute on function public.santa_admin_rename(text, uuid, text) to anon, authenticated;
 
 notify pgrst, 'reload schema';
