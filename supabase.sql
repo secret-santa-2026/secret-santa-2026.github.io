@@ -287,6 +287,33 @@ begin
   return santa_state_json();
 end $$;
 
+-- Ajoute une personne oubliée dans un tirage déjà lancé, sans changer le tirage de ceux qui ont déjà ouvert.
+-- On choisit au hasard quelqu'un qui n'a PAS encore tiré (X, qui offrait à Y) : X offre désormais
+-- à la nouvelle personne, et la nouvelle personne offre à Y. Pour tous les autres, rien ne change.
+create or replace function public.santa_admin_insert(p_token text, p_name text) returns json
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  n      text := btrim(regexp_replace(coalesce(p_name, ''), '\s+', ' ', 'g'));
+  v_x    uuid;
+  v_y    uuid;
+  v_new  uuid;
+begin
+  perform santa_auth(p_token);
+  if not (select drawn from santa_config where id = 1) then raise exception 'not_drawn'; end if;
+  if char_length(n) < 1 or char_length(n) > 30 then raise exception 'bad_name'; end if;
+  if exists (select 1 from santa_members where name_key = santa_key(n)) then raise exception 'duplicate_names'; end if;
+  if (select count(*) from santa_members) >= 40 then raise exception 'too_many'; end if;
+
+  select id, gives_to into v_x, v_y from santa_members
+   where opened_at is null and gives_to is not null
+   order by gen_random_uuid() limit 1 for update;
+  if not found then raise exception 'all_opened'; end if;
+
+  insert into santa_members(name, name_key, gives_to) values (n, santa_key(n), v_y) returning id into v_new;
+  update santa_members set gives_to = v_new where id = v_x;
+  return santa_state_json();
+end $$;
+
 -- ---------- droits ----------
 
 revoke execute on function
@@ -307,5 +334,8 @@ to anon, authenticated;
 
 revoke execute on function public.santa_admin_rename(text, uuid, text) from public, anon, authenticated;
 grant execute on function public.santa_admin_rename(text, uuid, text) to anon, authenticated;
+
+revoke execute on function public.santa_admin_insert(text, text) from public, anon, authenticated;
+grant execute on function public.santa_admin_insert(text, text) to anon, authenticated;
 
 notify pgrst, 'reload schema';

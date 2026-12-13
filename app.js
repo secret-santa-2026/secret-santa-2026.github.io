@@ -68,6 +68,7 @@ var MESSAGES = {
   no_admin: "Aucun compte administrateur n'existe encore.",
   admin_exists: "Un compte administrateur existe déjà. Connecte-toi avec son mot de passe.",
   weak_password: "Le mot de passe doit faire entre 8 et 72 caractères.",
+  all_opened: "Tout le monde a déjà tiré : impossible d'ajouter quelqu'un sans refaire tout le tirage.",
   bad_name: "Le prénom doit faire entre 1 et 30 caractères.",
   duplicate_names: "Ce prénom est déjà dans la liste. Ajoute une initiale pour différencier deux personnes.",
   bad_names: "Il faut au moins 3 prénoms, de 30 caractères au plus.",
@@ -668,7 +669,7 @@ function passwordScreen(creating){
 }
 
 function adminScreen(token){
-  var state = null, busy = false, alive = true, asking = null, danger = null, confirming = false, editing = null, editValue = null;
+  var state = null, busy = false, alive = true, asking = null, danger = null, confirming = false, editing = null, editValue = null, adding = false, addValue = "";
   var body = el("div", { class: "stack" });
   var error = el("p", { class: "error", role: "alert" });
   var input = el("input", { type: "text", id: "prenom", placeholder: "Un prénom", autocomplete: "off", autocapitalize: "words", maxlength: "30", enterkeyhint: "done" });
@@ -683,7 +684,7 @@ function adminScreen(token){
     return rpc(fn, args).then(function(res){
       busy = false; if (!alive) return;
       var wasDrawn = state && state.drawn;
-      state = pick ? pick(res) : res; asking = null; danger = null; confirming = false; editing = null; editValue = null; render();
+      state = pick ? pick(res) : res; asking = null; danger = null; confirming = false; editing = null; editValue = null; adding = false; addValue = ""; render();
       if (state && wasDrawn !== state.drawn) window.scrollTo(0, 0);
       return res;
     }, function(err){
@@ -734,6 +735,34 @@ function adminScreen(token){
       el("div", { class: "row" }, [
         el("button", { class: "btn btn-primary", type: "submit", disabled: busy, text: "Enregistrer" }),
         el("button", { class: "btn btn-ghost", type: "button", text: "Annuler", on: { click: cancel } })
+      ])
+    ]);
+  }
+  /* ajouter un oublié dans un tirage déjà lancé */
+  function addBlock(){
+    var left = state.people.filter(function(p){ return !p.opened_at; }).length;
+    var inp = el("input", { type: "text", id: "oublie", maxlength: "30", autocapitalize: "words", autocomplete: "off", placeholder: "Son prénom" });
+    inp.value = addValue;
+    inp.addEventListener("input", function(){ addValue = inp.value; });
+    function cancel(){ adding = false; addValue = ""; error.textContent = ""; render(); }
+    function save(e){
+      e.preventDefault();
+      var v = inp.value.trim().replace(/\s+/g, " ");
+      if (!v) return;
+      call("santa_admin_insert", { p_name: v });
+    }
+    setTimeout(function(){ if (document.activeElement !== inp) inp.focus(); }, 0);
+    return el("form", { class: "panel confirm-panel", on: { submit: save } }, [
+      el("h2", { text: "Ajouter une personne oubliée" }),
+      el("p", { class: "hint", text: left
+        ? "Ceux qui ont déjà tiré gardent exactement le même tirage. Une des " + left + " personnes qui n'ont pas encore tiré, choisie au hasard, offrira à la nouvelle personne, et celle-ci reprend son ancien tirage."
+        : "Tout le monde a déjà tiré : il n'est plus possible d'ajouter quelqu'un sans refaire tout le tirage." }),
+      left ? el("label", { class: "lbl", for: "oublie", text: "Prénom à ajouter" }) : null,
+      left ? inp : null,
+      error.textContent ? el("p", { class: "error", text: error.textContent }) : null,
+      el("div", { class: "row" }, [
+        left ? el("button", { class: "btn btn-primary", type: "submit", disabled: busy, text: "Ajouter au tirage" }) : null,
+        el("button", { class: "btn btn-ghost", type: "button", text: left ? "Annuler" : "Fermer", on: { click: cancel } })
       ])
     ]);
   }
@@ -844,9 +873,11 @@ function adminScreen(token){
         el("button", { class: "link", type: "button", text: "Actualiser", on: { click: refresh } })
       ]),
       el("div", { class: "links" }, [
+        el("button", { class: "link", type: "button", text: "Ajouter une personne oubliée", on: { click: function(){ adding = true; addValue = ""; danger = null; editing = null; asking = null; error.textContent = ""; render(); } } }),
         el("button", { class: "link", type: "button", text: "Refaire tout le tirage", on: { click: function(){ danger = "redraw"; render(); } } }),
         el("button", { class: "link", type: "button", text: "Annuler le tirage et modifier la liste", on: { click: function(){ danger = "reset"; render(); } } })
       ]),
+      adding ? addBlock() : null,
       dangerBox
     ];
   }
@@ -869,7 +900,7 @@ function adminScreen(token){
     body
   ]);
   body.appendChild(head("Accès administrateur", "Un instant", "…", ""));
-  var timer = setInterval(function(){ if (state && state.drawn && !busy && !asking && !danger && !editing && !document.hidden) refresh(); }, 15000);
+  var timer = setInterval(function(){ if (state && state.drawn && !busy && !asking && !danger && !editing && !adding && !document.hidden) refresh(); }, 15000);
   stopScreen = function(){ alive = false; clearInterval(timer); };
   refresh();
 }
