@@ -98,6 +98,55 @@ function siteUrl(){ return location.origin + location.pathname; }
 function go(hash){ if (location.hash === hash || (!hash && !location.hash)) route(); else location.hash = hash; }
 var dateFmt = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+/* ---------- petits plaisirs (affichage seulement, rien n'est envoyé au serveur) ---------- */
+function countdownPill(){
+  var now = new Date(), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  var days = Math.round((new Date(YEAR, 11, 24) - today) / 86400000);
+  var label = days > 1 ? ["Le 24 décembre, c'est dans ", el("b", { text: days + " jours" })]
+    : days === 1 ? ["Le 24 décembre, ", el("b", { text: "c'est demain" })]
+    : days === 0 ? [el("b", { text: "C'est ce soir !" })]
+    : [el("b", { text: "Joyeux Noël !" })];
+  return el("p", { class: "budget" }, label);
+}
+var toastTimer = 0;
+function toast(text){
+  var t = document.getElementById("toast");
+  if (!t){ t = el("div", { id: "toast", class: "toast", role: "status", "aria-live": "polite" }); document.body.appendChild(t); }
+  t.textContent = text;
+  t.classList.remove("on"); void t.offsetWidth; t.classList.add("on");
+  clearTimeout(toastTimer); toastTimer = setTimeout(function(){ t.classList.remove("on"); }, 3200);
+}
+/* De temps en temps, le traîneau du Père Noël traverse le haut de l'écran. Qui l'attrape ? */
+(function sleigh(){
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  var SVG = '<svg viewBox="0 0 150 44" width="132" height="39" aria-hidden="true" fill="currentColor" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">'
+    + '<g stroke-width="2.4" fill="none"><path d="M6 36c4 4 10 4 40 4h6"/><path d="M14 30v8M40 30v8"/><path d="M52 24h20M94 22h14"/>'
+    + '<path d="M78 30l-3 10M88 30l3 10M114 28l-3 10M124 28l3 10"/><path d="M96 8l-4-6M96 8l3-6M132 6l-4-6M132 6l3-6"/></g>'
+    + '<path stroke="none" d="M8 18h8l4 8h24l4-10h6v10c0 4-3 6-7 6H16c-5 0-8-4-8-8z"/>'
+    + '<circle stroke="none" cx="30" cy="12" r="5"/><path stroke="none" d="M25 10l5-9 7 7z"/><rect stroke="none" x="24" y="16" width="12" height="10" rx="3"/>'
+    + '<ellipse stroke="none" cx="83" cy="24" rx="11" ry="6"/><path stroke="none" d="M90 22l6-12 5 3-4 11z"/>'
+    + '<ellipse stroke="none" cx="119" cy="22" rx="11" ry="6"/><path stroke="none" d="M126 20l6-12 5 3-4 11z"/>'
+    + '<circle stroke="none" fill="#c2362b" cx="138" cy="11" r="2.4"/></svg>';
+  function fly(){
+    if (document.hidden || document.querySelector(".intro, .stage") || document.querySelector(".sleigh")) return;
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "sleigh"; b.setAttribute("aria-label", "Attraper le traîneau du Père Noël");
+    b.innerHTML = SVG;                                   /* dessin fixe écrit ci-dessus, aucune donnée extérieure */
+    b.style.top = (4 + Math.random() * 26) + "px";
+    b.addEventListener("animationend", function(){ b.remove(); });
+    b.addEventListener("click", function(){
+      var r = b.getBoundingClientRect(), n = (parseInt(store.get("santa.sleigh"), 10) || 0) + 1;
+      store.set("santa.sleigh", String(n));
+      burst(r.left + r.width / 2, r.top + r.height / 2);
+      toast(n === 1 ? "Ho ho ho ! Tu as attrapé le Père Noël 🎅" : "Ho ho ho ! Attrapé " + n + " fois 🎅");
+      try { if (navigator.vibrate) navigator.vibrate(60); } catch(e){}
+      b.remove();
+    });
+    document.body.appendChild(b);
+  }
+  setTimeout(function loop(){ fly(); setTimeout(loop, 28000 + Math.random() * 30000); }, 14000);
+})();
+
 /* =====================================================================
    INVITÉS
    ===================================================================== */
@@ -166,14 +215,21 @@ function waitingScreen(){
       el("p", { class: "eyebrow", text: "Secret Santa · Noël " + YEAR }),
       el("h1", {}, ["Encore un peu ", el("em", { text: "de patience" })]),
       el("p", { class: "lead", text: "Le tirage au sort n'est pas encore lancé. Reviens un peu plus tard." }),
-      budgetPill()
+      budgetPill(), countdownPill()
     ])
   ]);
 }
 
 /* ---------- 1. choisir son prénom, confirmer juste en dessous, tirer ---------- */
 function pickScreen(people, mineId){
-  var selected = null, running = false;
+  var selected = null, running = false, teases = 0;
+  var TEASES = ["Un seul tirage par personne !", "Bien essayé 👀", "Le Père Noël te surveille…",
+    "Encore un essai et c'est du charbon sous le sapin.", "Ça y est, tu es sur la liste des pas sages 📜"];
+  function tease(btn){
+    toast(TEASES[Math.min(teases, TEASES.length - 1)]); teases++;
+    btn.classList.remove("shake"); void btn.offsetWidth; btn.classList.add("shake");
+    try { if (navigator.vibrate) navigator.vibrate(30); } catch(e){}
+  }
   var confirmBox = el("section", { class: "panel confirm-panel", hidden: true, "aria-live": "polite" });
   var buttons = {};
 
@@ -222,7 +278,11 @@ function pickScreen(people, mineId){
 
   var list = el("ul", { class: "pick" }, people.map(function(p, i){
     var isMine = p.id === mineId, taken = p.opened && !isMine, locked = !!mineId && !isMine;
-    var b = el("button", { class: "tag" + (taken || locked ? " taken" : ""), type: "button", disabled: locked, on: { click: function(){ select(p); } } }, [
+    var b = el("button", { class: "tag" + (taken || locked ? " taken" : ""), type: "button", "aria-disabled": locked ? "true" : null, on: { click: function(){
+      if (locked) return tease(b);                                   /* cet appareil a déjà tiré pour quelqu'un d'autre */
+      if (taken && selected && selected.id === p.id){ teases = Math.max(teases, 1); return tease(b); }   /* on insiste sur un prénom déjà pris */
+      select(p);
+    } } }, [
       el("span", { text: p.name }),
       taken ? el("small", { text: "a déjà tiré" }) : isMine ? el("small", { text: "c'est toi" }) : null
     ]);
@@ -237,7 +297,8 @@ function pickScreen(people, mineId){
     el("header", { class: "head rise" }, [
       el("p", { class: "eyebrow", text: "Secret Santa · Noël " + YEAR }),
       el("h1", {}, ["Qui ", el("em", { text: "es-tu ?" })]),
-      el("p", { class: "lead", text: "Tape sur ton prénom et découvre la personne à qui tu devras faire un cadeau." })
+      el("p", { class: "lead", text: "Tape sur ton prénom et découvre la personne à qui tu devras faire un cadeau." }),
+      countdownPill()
     ]),
     list, confirmBox
   ]);
